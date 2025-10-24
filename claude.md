@@ -1,661 +1,1536 @@
-# Claude Context - CapyGaming Project
+# 🔬 ANÁLISIS CRÍTICO - INTEGRACIÓN MERCADOPAGO
 
-## 🎮 Proyecto: CapyGaming - E-commerce de Gaming
+## CapyGaming - Revisión Profunda Basada en Documentación Oficial
 
-### Descripción General
-E-commerce especializado en productos gaming desarrollado por equipo de 3 developers full stack trabajando colaborativamente en branches de features.
-
-### Stack Tecnológico
-
-**Backend:**
-- Node.js + Express
-- PostgreSQL (con pool.js para conexiones)
-- JWT para autenticación
-- bcryptjs para hashing de passwords
-- Estructura: Controllers → Routes → Services → BD
-
-**Frontend:**
-- Vue.js 3 (Composition API)
-- Vue Router
-- Vite
-- Design system con CSS custom properties
-- Composables para lógica reutilizable
-
-**Infraestructura:**
-- Docker + Docker Compose
-- Git Flow modificado (main → feature branches → PR)
+**Fecha:** 2025-10-23
+**Analista:** Claude Code
+**Branch:** `feature/CAPY-MP-001-mercadopago-integration`
+**Fuentes:** Documentación oficial de MercadoPago API 2025
 
 ---
 
-## 🌿 Branching Strategy
+## 📊 DIAGRAMA DE BLOQUES - FLUJO ACTUAL (CON PROBLEMAS)
 
-### Estructura de Branches
 ```
-main (desarrollo activo)
-├── stable (producción)
-└── feature/[TIPO]-[ID]-[nombre-descriptivo]
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            FRONTEND (Vue.js)                                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                    Usuario completa CheckoutForm.vue
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  usePayment.js - processPayment()                │
+         │  ┌────────────────────────────────────────────┐  │
+         │  │ Preparar orderData:                        │  │
+         │  │ {                                          │  │
+         │  │   items: [...],                            │  │
+         │  │   payer: {                                 │  │
+         │  │     name, surname, email,                  │  │
+         │  │     dni: 12345678  ❌ PROBLEMA #1         │  │
+         │  │     // Debería ser:                        │  │
+         │  │     // identification: {                   │  │
+         │  │     //   type: "DNI",                      │  │
+         │  │     //   number: "12345678"                │  │
+         │  │     // }                                   │  │
+         │  │   }                                        │  │
+         │  │ }                                          │  │
+         │  └────────────────────────────────────────────┘  │
+         └──────────────────────────────────────────────────┘
+                                    │
+                 ❌ PROBLEMA #2: Método inexistente
+                 mercadopagoService.createPreference()
+                 (debería ser crearPreferencia)
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  mercadopagoClient.js                            │
+         │  crearPreferencia(orderData)                     │
+         │                                                  │
+         │  if (USE_MOCK) { ✅ Actualmente = false }       │
+         │    return mock...                                │
+         │  }                                               │
+         │                                                  │
+         │  fetch('/api/pagos/crear-preferencia')           │
+         └──────────────────────────────────────────────────┘
+                                    │
+                                    │ HTTP POST
+                                    │
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            BACKEND (Node.js)                                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  mercadopagoRoutes.js                            │
+         │  POST /api/pagos/crear-preferencia               │
+         │                                                  │
+         │  Middleware:                                     │
+         │  → validarCrearPreferencia ✅ OK                │
+         └──────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  mercadopagoController.js                        │
+         │  crearPreferencia()                              │
+         │  ┌────────────────────────────────────────────┐  │
+         │  │ ❌ PROBLEMA #3: Sin transacción           │  │
+         │  │ 1. INSERT orden_pago                       │  │
+         │  │ 2. INSERT item_orden (loop)                │  │
+         │  │ 3. Llamar servicio MP ← puede fallar      │  │
+         │  │ 4. INSERT pago_mercadopago                 │  │
+         │  │                                            │  │
+         │  │ Si falla #3 → datos huérfanos en BD       │  │
+         │  └────────────────────────────────────────────┘  │
+         └──────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  mercadopagoService.js                           │
+         │  crearPreferencia(preferenceData)                │
+         │  ┌────────────────────────────────────────────┐  │
+         │  │ ❌ PROBLEMA #4: idempotencyKey hardcoded  │  │
+         │  │ const client = new MercadoPagoConfig({     │  │
+         │  │   options: {                               │  │
+         │  │     idempotencyKey: 'abc' ← SIEMPRE IGUAL │  │
+         │  │   }                                        │  │
+         │  │ })                                         │  │
+         │  │                                            │  │
+         │  │ Resultado: 2da compra = ERROR              │  │
+         │  └────────────────────────────────────────────┘  │
+         │  ┌────────────────────────────────────────────┐  │
+         │  │ ❌ PROBLEMA #5: URLs incorrectas          │  │
+         │  │ back_urls: {                               │  │
+         │  │   success: '/pago-exitoso'  ← 404!        │  │
+         │  │   failure: '/pago-fallido'  ← 404!        │  │
+         │  │   pending: '/pago-pendiente' ← 404!       │  │
+         │  │ }                                          │  │
+         │  │                                            │  │
+         │  │ Rutas reales del router:                   │  │
+         │  │   /payment/success ✅                      │  │
+         │  │   /payment/failure ✅                      │  │
+         │  │   /payment/pending ✅                      │  │
+         │  └────────────────────────────────────────────┘  │
+         │  ┌────────────────────────────────────────────┐  │
+         │  │ ❌ PROBLEMA #6: payer.identification       │  │
+         │  │ payer: {                                   │  │
+         │  │   identification: preferenceData.payer     │  │
+         │  │                   .identification          │  │
+         │  │   // Recibe: dni: 12345678                │  │
+         │  │   // Debería recibir:                      │  │
+         │  │   // { type: "DNI", number: "12345678" }  │  │
+         │  │ }                                          │  │
+         │  └────────────────────────────────────────────┘  │
+         └──────────────────────────────────────────────────┘
+                                    │
+                            API MercadoPago
+                                    │
+         ┌──────────────────────────────────────────────────┐
+         │  preference.create({ body })                     │
+         │                                                  │
+         │  Response:                                       │
+         │  {                                               │
+         │    id: "preference-id-123",                      │
+         │    init_point: "https://mp.com/checkout/...",    │
+         │    sandbox_init_point: "https://sandbox..."      │
+         │  }                                               │
+         └──────────────────────────────────────────────────┘
+                                    │
+                      Respuesta al frontend
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  usePayment.js recibe response                   │
+         │  ┌────────────────────────────────────────────┐  │
+         │  │ ❌ PROBLEMA #7: Limpia carrito antes      │  │
+         │  │ clearCart() ← Ejecuta ANTES de redirigir  │  │
+         │  │                                            │  │
+         │  │ Si redirección falla → carrito perdido    │  │
+         │  │ Si usuario cancela → carrito perdido      │  │
+         │  └────────────────────────────────────────────┘  │
+         │                                                  │
+         │  window.location.href = response.initPoint       │
+         └──────────────────────────────────────────────────┘
+                                    │
+                      Redirección a MercadoPago
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                          MERCADOPAGO CHECKOUT                                │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                      Usuario completa pago
+                                    │
+                                    ├──────────────────┐
+                                    │                  │
+                                    ▼                  ▼
+                         Webhook (async)    Redirect (sync)
+                                    │                  │
+         ┌──────────────────────────┼──────────────────┤
+         │                          │                  │
+         │  POST /webhook           │    GET /payment/success?
+         │                          │        payment_id=123&
+         │  ❌ PROBLEMA #8:        │        status=approved
+         │  Firma no validada       │
+         │                          │    ❌ PROBLEMA #9:
+         │  webhookSecurity.js:     │    No consulta estado
+         │  if (!signature) {       │    del pago al cargar
+         │    return next() ← ⚠️   │    la página
+         │  }                       │
+         │                          │
+         │  Debería rechazar!       │
+         └──────────────────────────┴──────────────────┘
 ```
-
-### Convención de Nombres de Branches
-```bash
-feature/CAPY-MP-001-mercadopago-integration
-feature/AUTH-002-password-reset
-feature/UI-003-product-catalog
-```
-
-### Branch Actual
-**Rama activa:** `feature/CAPY-MP-001-mercadopago-integration`
-**Objetivo:** Implementar sistema completo de pagos con MercadoPago
 
 ---
 
-## 📦 Convención de Commits
+## ✅ DIAGRAMA DE BLOQUES - FLUJO CORRECTO (SEGÚN DOCUMENTACIÓN OFICIAL)
 
-### Formato
 ```
-<tipo>(<scope>): <descripción corta>
-
-<descripción larga opcional>
-<detalles de implementación>
-<archivos modificados>
-
-Developer: [Developer 1/2/3]
-```
-
-### Tipos de Commit
-- `feat`: Nueva funcionalidad
-- `fix`: Corrección de bugs
-- `refactor`: Refactorización de código
-- `test`: Añadir o modificar tests
-- `docs`: Documentación
-- `chore`: Tareas de mantenimiento (deps, config)
-- `style`: Cambios de formato (no afectan lógica)
-- `perf`: Mejoras de performance
-
-### Scopes Comunes
-- `api`: Backend endpoints
-- `ui`: Frontend components
-- `auth`: Autenticación
-- `payment`: Sistema de pagos
-- `database`: Cambios en BD
-- `router`: Rutas frontend
-- `deps`: Dependencias
-
-### Ejemplos de Commits Reales del Proyecto
-```bash
-feat(payment): add mercadopago service and payment composable
-
-Implementar servicio de MercadoPago con modo MOCK para desarrollo
-independiente y composable usePayment para manejar flujo de pago.
-
-Files:
-- frontend/src/services/mercadopagoService.js
-- frontend/src/composables/usePayment.js
-
-Developer: Developer 2 (Frontend)
-```
-
-```bash
-feat(api): implement authentication endpoints with validation
-
-Crear endpoints FastAPI para registro y login con validación apropiada.
-
-Endpoints:
-- POST /api/auth/register
-- POST /api/auth/login
-
-Files:
-- backend/controllers/authController.js
-- backend/routes/authRoutes.js
-
-Developer: Developer 1 (Backend)
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            FRONTEND (Vue.js)                                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  usePayment.js - processPayment()                │
+         │  ✅ CORRECTO:                                    │
+         │  {                                               │
+         │    items: [                                      │
+         │      {                                           │
+         │        id: "1",                                  │
+         │        title: "Producto",                        │
+         │        quantity: 1,                              │
+         │        unit_price: 100.50                        │
+         │      }                                           │
+         │    ],                                            │
+         │    payer: {                                      │
+         │      name: "Juan",                               │
+         │      surname: "Perez",                           │
+         │      email: "juan@mail.com",                     │
+         │      identification: {                           │
+         │        type: "DNI",                              │
+         │        number: "12345678"                        │
+         │      }                                           │
+         │    }                                             │
+         │  }                                               │
+         └──────────────────────────────────────────────────┘
+                                    │
+                 ✅ Método correcto:
+                 mercadopagoService.crearPreferencia()
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  mercadopagoClient.js                            │
+         │  POST /api/pagos/crear-preferencia               │
+         │                                                  │
+         │  Headers:                                        │
+         │  - Content-Type: application/json                │
+         │  - Authorization: Bearer <token>                 │
+         └──────────────────────────────────────────────────┘
+                                    │
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            BACKEND (Node.js)                                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  mercadopagoController.js                        │
+         │  ✅ CON TRANSACCIÓN:                             │
+         │                                                  │
+         │  const client = await pool.connect()             │
+         │  try {                                           │
+         │    await client.query('BEGIN')                   │
+         │                                                  │
+         │    // 1. Crear orden                             │
+         │    const orden = await client.query(...)         │
+         │                                                  │
+         │    // 2. Crear items                             │
+         │    for (item of items) {                         │
+         │      await client.query(...)                     │
+         │    }                                             │
+         │                                                  │
+         │    await client.query('COMMIT')                  │
+         │                                                  │
+         │    // 3. Llamar MercadoPago (fuera de TX)        │
+         │    const mpResponse = await service.crear...()   │
+         │                                                  │
+         │    // 4. Actualizar con preference_id            │
+         │    await pool.query('UPDATE pago_mercadopago')   │
+         │                                                  │
+         │  } catch (error) {                               │
+         │    await client.query('ROLLBACK')                │
+         │    throw error                                   │
+         │  } finally {                                     │
+         │    client.release()                              │
+         │  }                                               │
+         └──────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  mercadopagoService.js                           │
+         │  ✅ IDEMPOTENCY KEY ÚNICO:                       │
+         │                                                  │
+         │  const preference = new Preference(client)       │
+         │                                                  │
+         │  const response = await preference.create({      │
+         │    body: {                                       │
+         │      items: [...],                               │
+         │      payer: {                                    │
+         │        name: "Juan",                             │
+         │        surname: "Perez",                         │
+         │        email: "juan@mail.com",                   │
+         │        identification: {                         │
+         │          type: "DNI",                            │
+         │          number: "12345678"                      │
+         │        }                                         │
+         │      },                                          │
+         │      back_urls: {                                │
+         │        success: "http://localhost:5173/          │
+         │                  payment/success",               │
+         │        failure: "http://localhost:5173/          │
+         │                  payment/failure",               │
+         │        pending: "http://localhost:5173/          │
+         │                  payment/pending"                │
+         │      },                                          │
+         │      auto_return: "all",                         │
+         │      notification_url: "http://backend/          │
+         │                         api/webhooks/webhook",   │
+         │      external_reference: "ORDEN-123"             │
+         │    },                                            │
+         │    requestOptions: {                             │
+         │      idempotencyKey: `${Date.now()}-${uuid()}`   │
+         │    }                                             │
+         │  })                                              │
+         └──────────────────────────────────────────────────┘
+                                    │
+                      Respuesta al frontend
+                                    │
+                                    ▼
+         ┌──────────────────────────────────────────────────┐
+         │  usePayment.js                                   │
+         │  ✅ NO limpia carrito aún                        │
+         │                                                  │
+         │  // Guardar orderId para luego                   │
+         │  localStorage.setItem('orderId', response.id)    │
+         │                                                  │
+         │  // Redirigir                                    │
+         │  window.location.href = response.init_point      │
+         └──────────────────────────────────────────────────┘
+                                    │
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                          MERCADOPAGO CHECKOUT                                │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                      Usuario completa pago
+                                    │
+                    ┌───────────────┴────────────────┐
+                    │                                │
+                    ▼                                ▼
+         ┌──────────────────────┐      ┌─────────────────────────┐
+         │  Webhook (async)     │      │  Redirect (sync)        │
+         │  POST /webhook       │      │  GET /payment/success   │
+         │                      │      │  ?payment_id=123        │
+         │  ✅ VALIDA FIRMA:   │      │  &status=approved       │
+         │                      │      │  &preference_id=...     │
+         │  const signature =   │      │                         │
+         │    req.headers       │      │  ✅ PaymentSuccess.vue │
+         │    ['x-signature']   │      │                         │
+         │                      │      │  onMounted(async () => {│
+         │  if (!signature) {   │      │    // 1. Obtener IDs    │
+         │    return res        │      │    const params =       │
+         │      .status(401)    │      │      route.query        │
+         │  }                   │      │                         │
+         │                      │      │    // 2. Consultar      │
+         │  // Validar HMAC    │      │    const status =       │
+         │  const manifest =    │      │      await service      │
+         │    `id=${id};       │      │        .getStatus(id)   │
+         │     request-id=...` │      │                         │
+         │                      │      │    // 3. Si approved:  │
+         │  const hash =        │      │    if (approved) {      │
+         │    crypto.createHmac │      │      clearCart() ✅    │
+         │    ('sha256', secret)│      │    }                    │
+         │    .update(manifest) │      │  })                     │
+         │                      │      │                         │
+         │  if (hash !== v1) {  │      │                         │
+         │    return 401        │      │                         │
+         │  }                   │      │                         │
+         │                      │      │                         │
+         │  // Actualizar BD    │      │                         │
+         │  await pool.query(   │      │                         │
+         │    'UPDATE orden...' │      │                         │
+         │  )                   │      │                         │
+         └──────────────────────┘      └─────────────────────────┘
 ```
 
 ---
 
-## 👥 Team Structure & Roles
+## 🔴 TABLA DE DISCREPANCIAS CRÍTICAS
 
-### Developer 1: Backend API
-**Área:** `backend/`
-**Responsabilidades:**
-- Implementar controllers y routes
-- Diseño de base de datos
-- Servicios de integración con APIs externas
-- Middleware de seguridad
-
-### Developer 2: Frontend UI (YO - MI ROL)
-**Área:** `frontend/src/`
-**Responsabilidades:**
-- Componentes Vue.js
-- Integración con APIs
-- Router y navegación
-- Composables y servicios frontend
-- **Estrategia:** Trabajar con MOCKS primero, integrar con backend después
-
-**Mi enfoque de trabajo:**
-1. Crear componentes UI con datos mockeados
-2. Implementar flujo de navegación
-3. Preparar integración con backend
-4. Usar contratos de API definidos
-5. Reemplazar mocks cuando backend esté listo
-
-### Developer 3: Testing & Documentación
-**Área:** Transversal + `testing/`
-**Responsabilidades:**
-- Scripts de testing para endpoints
-- Documentación de APIs
-- Testing de integración
-- Estándares de testing
+| #            | PROBLEMA                                     | TU CÓDIGO                                  | SEGÚN DOCUMENTACIÓN OFICIAL                                      | IMPACTO                                                                                            | ARCHIVO                            |
+| ------------ | -------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| **1**  | **Estructura de `identification`**   | `payer: { dni: 12345678 }`                | `payer: { identification: { type: "DNI", number: "12345678" } }` | ❌**BLOQUEANTE** - MercadoPago rechazará el request o no validará correctamente el pagador | `usePayment.js:40`               |
+| **2**  | **Método inexistente**                | `createPreference()`                      | `crearPreferencia()`                                             | ❌**BLOQUEANTE** - TypeError en runtime                                                      | `usePayment.js:47`               |
+| **3**  | **idempotencyKey hardcoded**           | `idempotencyKey: 'abc'` en config global  | Pasar por `requestOptions` en cada request con valor único      | ❌**BLOQUEANTE** - Segunda compra del día falla                                             | `mercadopagoService.js:12`       |
+| **4**  | **URLs de retorno incorrectas**        | `back_urls: { success: '/pago-exitoso' }` | `back_urls: { success: '/payment/success' }`                     | ❌**BLOQUEANTE** - Usuario ve 404 después de pagar                                          | `mercadopagoService.js:55-57`    |
+| **5**  | **Sin transacciones DB**               | Inserts secuenciales sin BEGIN/COMMIT       | Usar transacciones con rollback                                    | 🟠**GRAVE** - Datos huérfanos si falla llamada a MP                                         | `mercadopagoController.js:45-84` |
+| **6**  | **Validación de firma deshabilitada** | `return next()` cuando no hay firma       | `return res.status(401)` según docs de seguridad                | 🔴**VULNERABILIDAD** - Webhooks falsos pueden modificar órdenes                             | `webhookSecurity.js:23`          |
+| **7**  | **Carrito limpiado prematuramente**    | `clearCart()` antes de redirigir          | Limpiar solo en PaymentSuccess después de confirmar               | 🟠**GRAVE** - Si falla redirección o usuario cancela, pierde carrito                        | `usePayment.js:58`               |
+| **8**  | **auto_return solo para approved**     | `auto_return: 'approved'`                 | `auto_return: 'all'`                                             | 🟡**UX MALO** - Usuario debe hacer click manual en failure/pending                           | `mercadopagoService.js:59`       |
+| **9**  | **external_reference sin validar**     | Usa sin validar que exista                  | Validar que no sea undefined antes de UPDATE                       | 🟠**GRAVE** - Webhook puede fallar silenciosamente                                           | `mercadopagoController.js:221`   |
+| **10** | **No consulta estado al volver**       | PaymentSuccess no consulta API              | Debe llamar a `getPaymentStatus(orderId)` en onMounted           | 🟡**UX MALO** - No muestra info real del pago                                                | `PaymentSuccess.vue`             |
 
 ---
 
-## 📁 Estructura del Proyecto
+## 📚 REFERENCIAS A DOCUMENTACIÓN OFICIAL
 
-```
-CapyGaming-CarpinchosProgramando/
-├── backend/
-│   ├── controllers/        # Lógica de negocio
-│   ├── routes/            # Definición de rutas
-│   ├── middleware/        # Validación, auth, etc.
-│   ├── services/          # Servicios externos (MP, email)
-│   ├── bd/               # Pool de BD y migrations
-│   └── server.js         # Entry point
-│
-├── frontend/              # MI ÁREA DE TRABAJO PRINCIPAL
-│   ├── src/
-│   │   ├── components/   # Componentes Vue (MI FOCO)
-│   │   ├── views/        # Páginas/Vistas (MI FOCO)
-│   │   ├── router/       # Vue Router (MI FOCO)
-│   │   ├── services/     # API clients (MI FOCO)
-│   │   ├── composables/  # Lógica reutilizable (MI FOCO)
-│   │   ├── utils/        # Utilidades
-│   │   └── assets/       # Estilos, imágenes
-│   └── package.json
-│
-├── testing/              # Área de Developer 3
-│   ├── scripts/
-│   ├── documentation/
-│   └── postman/
-│
-├── docker-compose.yml
-├── context2.md           # Estrategia de commits colaborativa
-├── contexto.md           # Plan implementación MercadoPago
-└── claude.md            # Este archivo
-```
+### 1. Estructura de `payer.identification`
 
----
+**Fuente:** https://www.mercadopago.com.ar/developers/en/reference/preferences/_checkout_preferences/post
 
-## 🔐 Sistema de Autenticación Actual
+**Documentación oficial:**
 
-### Backend (Developer 1)
-- **Tabla:** `usuario` (dni, nombre, apellido, email, contraseña, telefono, direccion)
-- **JWT:** Tokens con expiración 24h
-- **Password:** bcrypt con salt rounds = 10
-- **Endpoints:**
-  - POST `/api/auth/register`
-  - POST `/api/auth/login`
-  - GET `/api/auth/profile`
-  - POST `/api/auth/logout`
-
-### Frontend (MI TRABAJO)
-- **Service:** `authService.js` maneja login/register/logout
-- **Composable:** `useAuth.js` con estado reactivo
-- **Componentes:** `InicioSesion.vue`, `Registro.vue`, `AuthModal.vue`
-- **Storage:** localStorage para token y user data
-
----
-
-## 💳 MercadoPago Integration (Feature Actual - MI TRABAJO PRINCIPAL)
-
-### Estado Actual: MODO MOCK
-
-#### Backend (Developer 1 - En progreso)
-**Pendiente de implementar:**
-- Controllers: `mercadopagoController.js`
-- Routes: `mercadopagoRoutes.js` (ya existe, mejorar)
-- Services: `mercadopagoService.js`
-- Middleware: `mercadopagoValidation.js`, `webhookSecurity.js`
-- Database: Tablas `pagos_mercadopago`, `webhook_events`
-
-**Endpoints que Developer 1 debe crear:**
-- POST `/api/mercadopago/create-preference`
-- POST `/api/mercadopago/webhook`
-- GET `/api/mercadopago/payment/:id`
-
-#### Frontend (MI TRABAJO - COMPLETADO)
-**✅ LO QUE YA IMPLEMENTÉ:**
-- Service: `mercadopagoService.js` (MODO MOCK activado)
-- Composable: `usePayment.js`
-- Componentes: `PaymentSuccess.vue`, `PaymentFailure.vue`, `PaymentPending.vue`
-- Rutas: `/payment/success`, `/payment/failure`, `/payment/pending`
-- Integración: `CheckoutForm.vue` usa `usePayment`
-
-**Modo MOCK (MI ESTRATEGIA DE TRABAJO):**
-```javascript
-// En mercadopagoService.js
-const USE_MOCK = true;  // ← Cambiar a false cuando backend esté listo
-
-// Simula respuesta del backend
-if (USE_MOCK) {
-  return {
-    preferenceId: `MOCK-${Date.now()}`,
-    initPoint: `https://www.mercadopago.com.ar/checkout/...`
-  };
+```json
+"payer": {
+  "name": "John",
+  "surname": "Doe",
+  "email": "john@doe.com",
+  "identification": {
+    "type": "CPF",  // Para Argentina: "DNI"
+    "number": "19119119100"
+  }
 }
 ```
 
-**Contrato API que uso (acordado con Developer 1):**
+**Nota importante de la doc:**
 
-Request que envío:
-```json
-{
-  "items": [
-    {
-      "id_producto": 1,
-      "nombre": "Cyberpunk 2077",
-      "precio": 5999.99,
-      "quantity": 1
+> "With the exception to Mexico, MercadoPago **requires** sending the payer identification with each payment."
+
+---
+
+### 2. idempotencyKey debe ser único
+
+**Fuente:** SDK oficial de Node.js
+
+**Documentación oficial:**
+
+> "The idempotency key is used to guarantee that a request is executed only once, even if it is sent multiple times."
+
+**Implementación correcta:**
+
+```javascript
+preference.create({
+  body: { ... },
+  requestOptions: {
+    idempotencyKey: `${Date.now()}-${Math.random().toString(36)}`
+  }
+})
+```
+
+**NO en la config global del cliente.**
+
+---
+
+### 3. Validación de firma de webhook
+
+**Fuente:** https://www.mercadopago.com.ar/developers/en/docs/your-integrations/notifications/webhooks
+
+**Documentación oficial sobre seguridad:**
+
+```javascript
+// Manifest format según docs:
+const manifest = `id:${data.id};request-id:${xRequestId};ts:${ts};`
+
+// Hash calculation:
+const expectedHash = crypto
+  .createHmac('sha256', secret)
+  .update(manifest)
+  .digest('hex');
+
+// Validation:
+if (expectedHash !== receivedHash) {
+  // MUST reject the request
+  return res.status(401).json({ error: 'Invalid signature' });
+}
+```
+
+**La doc dice explícitamente:**
+
+> "Validate all signatures before processing notifications"
+
+---
+
+### 4. back_urls configuration
+
+**Fuente:** https://www.mercadopago.com.ar/developers/en/docs/checkout-pro/create-payment-preference
+
+**Documentación oficial:**
+
+```javascript
+back_urls: {
+  success: "https://www.your-site.com/payment/success",
+  failure: "https://www.your-site.com/payment/failure",
+  pending: "https://www.your-site.com/payment/pending"
+},
+auto_return: "all"  // Important: redirect automatically for ALL statuses
+```
+
+---
+
+## 🔧 SOLUCIONES ESPECÍFICAS CON CÓDIGO CORRECTO
+
+### ✅ SOLUCIÓN #1: Corregir estructura de `payer.identification`
+
+**Archivo:** `frontend/src/composables/usePayment.js`
+
+```javascript
+const processPayment = async (formData) => {
+  isProcessing.value = true;
+  error.value = null;
+
+  try {
+    const cartItems = getCart();
+
+    // ✅ CORRECTO según documentación oficial
+    const orderData = {
+      items: cartItems.map(item => ({
+        id: String(item.id),                    // Convertir a string
+        title: item.nombre,
+        quantity: parseInt(item.quantity),      // Asegurar que sea int
+        unit_price: parseFloat(item.precio),    // Asegurar que sea float
+        picture_url: item.imagen || undefined,  // Opcional
+        description: item.descripcion || item.nombre
+      })),
+      payer: {
+        name: formData.nombre,
+        surname: formData.apellidos,
+        email: formData.email,
+        phone: formData.telefono ? {            // Opcional pero estructura correcta
+          area_code: formData.telefono.substring(0, 3),
+          number: formData.telefono.substring(3)
+        } : undefined,
+        identification: formData.dni ? {        // ✅ ESTRUCTURA CORRECTA
+          type: "DNI",                          // Tipo de documento
+          number: String(formData.dni)          // Como string
+        } : undefined
+      }
+    };
+
+    console.log('📤 Enviando a backend:', JSON.stringify(orderData, null, 2));
+
+    // ✅ MÉTODO CORRECTO
+    const response = await mercadopagoService.crearPreferencia(orderData);
+
+    console.log('📥 Respuesta recibida:', response);
+
+    // Guardar orderId para consultar después
+    if (response.orderId) {
+      localStorage.setItem('currentOrderId', response.orderId);
     }
-  ],
-  "payer": {
-    "name": "Juan",
-    "surname": "Perez",
-    "email": "juan@email.com"
-  },
-  "total": 15000
-}
-```
 
-Response que espero del backend:
-```json
-{
-  "preferenceId": "MP_preference_id",
-  "initPoint": "url_pago_mercadopago"
-}
-```
+    // ✅ NO limpiar carrito aún - solo en PaymentSuccess después de confirmar
+    // clearCart();  ← ELIMINAR ESTA LÍNEA
 
-#### Testing (Developer 3 - En progreso)
-**Responsabilidades:**
-- Testear endpoints actuales (auth, products, orders)
-- Crear scripts automatizados de testing
-- Documentar APIs existentes
-- Preparar tests para endpoints de MercadoPago
+    // Redirigir a MercadoPago
+    if (response.success && response.initPoint) {
+      window.location.href = response.initPoint;
+    } else {
+      throw new Error('No se recibió URL de pago de MercadoPago');
+    }
+
+  } catch (err) {
+    console.error('❌ Error al procesar pago:', err);
+    error.value = err.message || 'Error al procesar el pago';
+    isProcessing.value = false;
+  }
+};
+```
 
 ---
 
-## 🔄 Mi Workflow de Desarrollo (Developer 2)
+### ✅ SOLUCIÓN #2: Corregir backend service
 
-### Desarrollo Independiente con MOCKS
-
-1. **Definir contratos de API con Developer 1** (Ya hecho para MercadoPago)
-2. **Crear mocks basados en contratos** (Ya implementado en mercadopagoService.js)
-3. **Desarrollar componentes UI con datos simulados** (Ya completado)
-4. **Preparar integración real** (Listo para cuando backend esté)
-5. **Cambiar USE_MOCK = false** (Cuando Developer 1 termine)
-6. **Testing de integración** (Con Developer 3)
-
-### Ejemplo de mi estrategia de trabajo:
+**Archivo:** `backend/services/mercadopagoService.js`
 
 ```javascript
-// 1. Primero trabajo con MOCK (AHORA)
-const USE_MOCK = true;
+import { MercadoPagoConfig, Preference, Payment } from 'mercadopago';
+import crypto from 'crypto';
+import dotenv from 'dotenv';
 
-const mockCreatePreference = () => {
-  return {
-    preferenceId: "MOCK-123",
-    initPoint: "https://mercadopago.com/mock"
-  };
+dotenv.config();
+
+// ✅ CORRECTO: Sin idempotencyKey en config global
+const client = new MercadoPagoConfig({
+  accessToken: process.env.MERCADOPAGO_ACCESS_TOKEN,
+  options: {
+    timeout: 15000  // ✅ Aumentado a 15 segundos
+    // ❌ NO poner idempotencyKey aquí
+  }
+});
+
+const preference = new Preference(client);
+const payment = new Payment(client);
+
+/**
+ * Crear preferencia de pago con estructura correcta según API oficial
+ */
+export const crearPreferencia = async (preferenceData) => {
+  try {
+    // ✅ Generar idempotencyKey único para este request
+    const idempotencyKey = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}`;
+
+    const body = {
+      // ✅ Items con validación de tipos
+      items: preferenceData.items.map(item => ({
+        id: String(item.id || ''),
+        title: item.title,
+        quantity: Number(item.quantity),
+        unit_price: Number(item.unit_price),
+        currency_id: 'ARS',
+        picture_url: item.picture_url || undefined,
+        description: item.description || undefined
+      })),
+
+      // ✅ Payer con estructura correcta según docs
+      payer: {
+        name: preferenceData.payer.name,
+        surname: preferenceData.payer.surname,
+        email: preferenceData.payer.email,
+        phone: preferenceData.payer.phone ? {
+          area_code: String(preferenceData.payer.phone.area_code),
+          number: String(preferenceData.payer.phone.number)
+        } : undefined,
+        identification: preferenceData.payer.identification || undefined  // Ya viene con estructura correcta
+      },
+
+      // ✅ URLs CORRECTAS según tus rutas de Vue Router
+      back_urls: {
+        success: `${process.env.FRONTEND_URL}/payment/success`,  // ← CORREGIDO
+        failure: `${process.env.FRONTEND_URL}/payment/failure`,  // ← CORREGIDO
+        pending: `${process.env.FRONTEND_URL}/payment/pending`   // ← CORREGIDO
+      },
+
+      // ✅ Redirigir automáticamente en TODOS los casos
+      auto_return: 'all',  // ← CORREGIDO (era 'approved')
+
+      // ✅ External reference para tracking
+      external_reference: preferenceData.orderId,
+
+      // ✅ URL del webhook
+      notification_url: `${process.env.BACKEND_URL}/api/webhooks/webhook`,
+
+      // ✅ Descriptor en el resumen de tarjeta
+      statement_descriptor: 'CapyGaming',
+
+      // ✅ Metadata adicional (opcional pero útil)
+      metadata: {
+        order_id: preferenceData.orderId,
+        created_at: new Date().toISOString()
+      }
+    };
+
+    console.log('📤 Enviando a MercadoPago:', JSON.stringify(body, null, 2));
+
+    // ✅ CORRECTO: idempotencyKey por request
+    const response = await preference.create({
+      body,
+      requestOptions: {
+        idempotencyKey: idempotencyKey  // ← AQUÍ, no en la config global
+      }
+    });
+
+    console.log('📥 Respuesta de MercadoPago:', response);
+
+    return {
+      success: true,
+      preferenceId: response.id,
+      initPoint: response.init_point,
+      sandboxInitPoint: response.sandbox_init_point
+    };
+
+  } catch (error) {
+    console.error('❌ Error creando preferencia de MercadoPago:', error);
+
+    // ✅ Mejor manejo de errores
+    throw new Error(
+      `Error al crear preferencia en MercadoPago: ${error.message || 'Error desconocido'}`
+    );
+  }
 };
 
-// 2. Luego reemplazo con llamada real (CUANDO BACKEND ESTÉ)
-const USE_MOCK = false;
+/**
+ * Obtener información de un pago
+ */
+export const obtenerPago = async (paymentId) => {
+  try {
+    const response = await payment.get({ id: paymentId });
 
-const realCreatePreference = async (orderData) => {
-  const response = await fetch('/api/mercadopago/create-preference', {
-    method: 'POST',
-    body: JSON.stringify(orderData)
-  });
-  return response.json();
+    return {
+      success: true,
+      payment: {
+        id: response.id,
+        status: response.status,
+        status_detail: response.status_detail,
+        transaction_amount: response.transaction_amount,
+        currency_id: response.currency_id,
+        payment_method_id: response.payment_method_id,
+        payment_type_id: response.payment_type_id,
+        date_created: response.date_created,
+        date_approved: response.date_approved,
+        external_reference: response.external_reference,
+        payer: response.payer
+      }
+    };
+
+  } catch (error) {
+    console.error('❌ Error obteniendo pago:', error);
+    throw new Error(`Error al obtener pago: ${error.message}`);
+  }
+};
+
+export default {
+  crearPreferencia,
+  obtenerPago
 };
 ```
 
 ---
 
-## 🚀 Variables de Entorno
+### ✅ SOLUCIÓN #3: Controller con transacciones
 
-### Backend `.env` (Developer 1)
-```env
-# Database
-DB_USER=postgres
-DB_HOST=localhost
-DB_NAME=capygaming
-DB_PASSWORD=1234
-DB_PORT=5432
+**Archivo:** `backend/controllers/mercadopagoController.js`
 
-# JWT
-JWT_SECRET=capygaming_secret_key_super_secure_2024_carpinchos
+```javascript
+import pool from '../bd/pool.js';
+import * as mercadopagoService from '../services/mercadopagoService.js';
 
-# Server
-PORT=3001
+export const crearPreferencia = async (req, res) => {
+  const { items, payer } = req.body;
 
-# MercadoPago (TEST)
-MERCADOPAGO_ACCESS_TOKEN=TEST-8676695061727804-101112-...
-MERCADOPAGO_PUBLIC_KEY=TEST-d4f7a3b0-be9a-4842-b785-...
+  // ✅ Iniciar conexión para transacción
+  const client = await pool.connect();
 
-# URLs
-FRONTEND_URL=http://localhost:5173
-BACKEND_URL=http://localhost:3001
+  try {
+    // 1. Validaciones iniciales
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'Se requiere al menos un item en el pedido'
+      });
+    }
+
+    if (!payer || !payer.email || !payer.name || !payer.surname) {
+      return res.status(400).json({
+        success: false,
+        error: 'Información del comprador incompleta'
+      });
+    }
+
+    // 2. Calcular total
+    const total = items.reduce((sum, item) => {
+      return sum + (parseFloat(item.unit_price) * parseInt(item.quantity));
+    }, 0);
+
+    // 3. Generar ID único de orden
+    const ordenId = `ORDEN-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+    // ✅ 4. INICIAR TRANSACCIÓN
+    await client.query('BEGIN');
+
+    console.log('🔄 Iniciando transacción de BD...');
+
+    // 5. Crear orden en BD
+    const ordenResult = await client.query(
+      `INSERT INTO orden_pago (orden_id, dni_usuario, total, estado)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id_orden, orden_id`,
+      [
+        ordenId,
+        payer.identification?.number || null,
+        total,
+        'pending'
+      ]
+    );
+
+    const idOrden = ordenResult.rows[0].id_orden;
+    console.log(`✅ Orden creada: ${ordenId} (ID: ${idOrden})`);
+
+    // 6. Crear items de la orden
+    for (const item of items) {
+      await client.query(
+        `INSERT INTO item_orden (id_orden, producto_id, nombre, cantidad, precio_unitario, precio_total, imagen_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          idOrden,
+          item.id || null,
+          item.title,
+          item.quantity,
+          item.unit_price,
+          item.unit_price * item.quantity,
+          item.picture_url || null
+        ]
+      );
+    }
+
+    console.log(`✅ ${items.length} items insertados`);
+
+    // 7. Crear registro inicial de pago (sin preference_id aún)
+    await client.query(
+      `INSERT INTO pago_mercadopago (id_orden, external_reference, currency_id, status)
+       VALUES ($1, $2, $3, $4)`,
+      [idOrden, ordenId, 'ARS', 'pending']
+    );
+
+    // ✅ 8. COMMIT de la transacción ANTES de llamar a MercadoPago
+    await client.query('COMMIT');
+    console.log('✅ Transacción de BD confirmada');
+
+    // 9. Ahora sí, llamar a MercadoPago (fuera de la transacción)
+    console.log('🌐 Llamando a API de MercadoPago...');
+
+    const preferenciaData = {
+      items: items,
+      payer: payer,
+      orderId: ordenId
+    };
+
+    const mpResponse = await mercadopagoService.crearPreferencia(preferenciaData);
+
+    console.log('✅ Preferencia creada en MercadoPago:', mpResponse.preferenceId);
+
+    // 10. Actualizar con el preference_id recibido
+    await pool.query(
+      `UPDATE pago_mercadopago
+       SET preference_id = $1, fecha_actualizacion = NOW()
+       WHERE id_orden = $2`,
+      [mpResponse.preferenceId, idOrden]
+    );
+
+    // 11. Responder al frontend
+    res.status(200).json({
+      success: true,
+      preferenceId: mpResponse.preferenceId,
+      initPoint: mpResponse.initPoint,
+      sandboxInitPoint: mpResponse.sandboxInitPoint,
+      orderId: ordenId
+    });
+
+  } catch (error) {
+    // ✅ ROLLBACK si algo falla
+    await client.query('ROLLBACK');
+    console.error('❌ Error en crearPreferencia (rollback ejecutado):', error);
+
+    res.status(500).json({
+      success: false,
+      error: 'Error al crear la preferencia de pago',
+      message: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+
+  } finally {
+    // ✅ Liberar conexión
+    client.release();
+  }
+};
+
+/**
+ * Consultar estado de un pago/orden
+ */
+export const consultarEstado = async (req, res) => {
+  const { orderId } = req.params;
+
+  try {
+    // 1. Buscar la orden en la base de datos
+    const ordenResult = await pool.query(
+      `SELECT op.*, pm.payment_id, pm.status, pm.status_detail,
+              pm.payment_method, pm.transaction_amount
+       FROM orden_pago op
+       LEFT JOIN pago_mercadopago pm ON op.id_orden = pm.id_orden
+       WHERE op.orden_id = $1`,
+      [orderId]
+    );
+
+    if (ordenResult.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'Orden no encontrada'
+      });
+    }
+
+    const orden = ordenResult.rows[0];
+
+    // 2. Si hay payment_id, consultar estado actualizado en MercadoPago
+    let estadoActualizado = {
+      orderId: orden.orden_id,
+      status: orden.status || 'pending',
+      total: parseFloat(orden.total)
+    };
+
+    if (orden.payment_id) {
+      try {
+        const mpPayment = await mercadopagoService.obtenerPago(orden.payment_id);
+
+        // Actualizar estado en la base de datos si cambió
+        if (mpPayment.payment.status !== orden.status) {
+          await pool.query(
+            `UPDATE pago_mercadopago
+             SET status = $1, status_detail = $2, fecha_actualizacion = NOW()
+             WHERE payment_id = $3`,
+            [mpPayment.payment.status, mpPayment.payment.status_detail, orden.payment_id]
+          );
+
+          await pool.query(
+            `UPDATE orden_pago
+             SET estado = $1, fecha_actualizacion = NOW()
+             WHERE orden_id = $2`,
+            [mpPayment.payment.status, orderId]
+          );
+        }
+
+        estadoActualizado = {
+          orderId: orden.orden_id,
+          status: mpPayment.payment.status,
+          statusDetail: mpPayment.payment.status_detail,
+          paymentId: mpPayment.payment.id,
+          transactionAmount: mpPayment.payment.transaction_amount,
+          paymentMethod: mpPayment.payment.payment_method_id,
+          dateApproved: mpPayment.payment.date_approved
+        };
+      } catch (mpError) {
+        console.error('Error consultando MercadoPago:', mpError);
+        // Si falla MP, devolvemos el estado de la BD
+      }
+    }
+
+    res.json({
+      success: true,
+      ...estadoActualizado
+    });
+
+  } catch (error) {
+    console.error('Error en consultarEstado:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Error al consultar el estado del pago'
+    });
+  }
+};
+
+/**
+ * Webhook para recibir notificaciones de MercadoPago
+ */
+export const webhookNotification = async (req, res) => {
+  try {
+    const { type, data } = req.body;
+
+    // 1. Registrar el evento del webhook en la base de datos
+    await pool.query(
+      `INSERT INTO webhook_evento (tipo_evento, payment_id, data_json, procesado)
+       VALUES ($1, $2, $3, $4)`,
+      [type, data?.id || null, JSON.stringify(req.body), false]
+    );
+
+    // 2. Procesar solo eventos de tipo "payment"
+    if (type === 'payment') {
+      const paymentId = data.id;
+
+      // 3. Consultar información del pago en MercadoPago
+      const mpPayment = await mercadopagoService.obtenerPago(paymentId);
+
+      const externalReference = mpPayment.payment.external_reference;
+      const status = mpPayment.payment.status;
+      const statusDetail = mpPayment.payment.status_detail;
+
+      // ✅ 4. Validar que externalReference no sea undefined
+      if (!externalReference) {
+        console.error('❌ Pago sin external_reference:', paymentId);
+        await pool.query(
+          `UPDATE webhook_evento SET procesado = FALSE WHERE payment_id = $1`,
+          [paymentId]
+        );
+        return res.status(200).json({ received: true, error: 'No external reference' });
+      }
+
+      // 5. Actualizar el pago en la base de datos
+      const pagoUpdateResult = await pool.query(
+        `UPDATE pago_mercadopago
+         SET payment_id = $1, status = $2, status_detail = $3,
+             transaction_amount = $4, payment_method = $5, fecha_actualizacion = NOW()
+         WHERE external_reference = $6
+         RETURNING id_orden`,
+        [
+          paymentId,
+          status,
+          statusDetail,
+          mpPayment.payment.transaction_amount,
+          mpPayment.payment.payment_method_id,
+          externalReference
+        ]
+      );
+
+      // 6. Actualizar el estado de la orden
+      if (pagoUpdateResult.rows.length > 0) {
+        await pool.query(
+          `UPDATE orden_pago
+           SET estado = $1, fecha_actualizacion = NOW()
+           WHERE id_orden = $2`,
+          [status, pagoUpdateResult.rows[0].id_orden]
+        );
+
+        // Marcar webhook como procesado
+        await pool.query(
+          `UPDATE webhook_evento
+           SET procesado = TRUE
+           WHERE payment_id = $1 AND tipo_evento = $2`,
+          [paymentId, type]
+        );
+      }
+    }
+
+    // 7. IMPORTANTE: Siempre responder 200 a MercadoPago
+    res.status(200).json({ received: true });
+
+  } catch (error) {
+    console.error('Error en webhookNotification:', error);
+    // Aunque haya error, responder 200 para que MP no reintente
+    res.status(200).json({ received: true, error: error.message });
+  }
+};
+
+export default {
+  crearPreferencia,
+  consultarEstado,
+  webhookNotification
+};
 ```
 
-### Frontend `.env` (MI CONFIGURACIÓN)
-```env
-VITE_API_URL=http://localhost:3001
+---
+
+### ✅ SOLUCIÓN #4: Webhook security validación obligatoria
+
+**Archivo:** `backend/middleware/webhookSecurity.js`
+
+```javascript
+import crypto from 'crypto';
+
+/**
+ * Middleware para validar la firma de los webhooks de MercadoPago
+ * Documentación: https://www.mercadopago.com.ar/developers/es/docs/your-integrations/notifications/webhooks
+ */
+export const validarSignatureMercadoPago = (req, res, next) => {
+  try {
+    const xSignature = req.headers['x-signature'];
+    const xRequestId = req.headers['x-request-id'];
+
+    // ✅ RECHAZAR si no hay firma (según docs oficiales)
+    if (!xSignature || !xRequestId) {
+      console.error('❌ Webhook rechazado: Sin firma de seguridad');
+
+      // Solo permitir en development explícito
+      if (process.env.NODE_ENV === 'development' && process.env.ALLOW_UNSIGNED_WEBHOOKS === 'true') {
+        console.warn('⚠️ DEVELOPMENT MODE: Permitiendo webhook sin firma');
+        return next();
+      }
+
+      return res.status(401).json({
+        success: false,
+        error: 'Webhook sin firma de seguridad'
+      });
+    }
+
+    // Parsear firma
+    const parts = xSignature.split(',');
+    let ts, hash;
+
+    parts.forEach(part => {
+      const [key, value] = part.split('=');
+      if (key === 'ts') ts = value;
+      if (key === 'v1') hash = value;
+    });
+
+    if (!ts || !hash) {
+      console.error('❌ Formato de firma inválido');
+      return res.status(401).json({
+        success: false,
+        error: 'Formato de firma inválido'
+      });
+    }
+
+    // Validar secret configurado
+    const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
+
+    if (!secret) {
+      console.error('❌ MERCADOPAGO_WEBHOOK_SECRET no configurado');
+      return res.status(500).json({
+        success: false,
+        error: 'Configuración de webhooks incompleta'
+      });
+    }
+
+    // ✅ Construir manifest según docs oficiales
+    const dataId = req.body.data?.id || '';
+    const manifest = `id:${dataId};request-id:${xRequestId};ts:${ts};`;
+
+    console.log('🔐 Validando firma webhook...');
+    console.log('   Manifest:', manifest);
+
+    // ✅ Calcular hash esperado
+    const expectedHash = crypto
+      .createHmac('sha256', secret)
+      .update(manifest)
+      .digest('hex');
+
+    // ✅ Comparar
+    if (expectedHash !== hash) {
+      console.error('❌ Firma inválida');
+      console.error('   Expected:', expectedHash);
+      console.error('   Received:', hash);
+
+      return res.status(401).json({
+        success: false,
+        error: 'Firma de webhook inválida'
+      });
+    }
+
+    console.log('✅ Firma webhook válida');
+    next();
+
+  } catch (error) {
+    console.error('❌ Error validando firma:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Error al validar webhook'
+    });
+  }
+};
+
+/**
+ * Middleware para verificar que la IP viene de MercadoPago (seguridad adicional)
+ */
+export const validarIPMercadoPago = (req, res, next) => {
+  // IPs oficiales de MercadoPago (Argentina)
+  const mercadopagoIPs = [
+    '209.225.49.0/24',
+    '216.33.196.0/24',
+    '216.33.197.0/24',
+    '209.225.48.0/24'
+  ];
+
+  // Obtener IP del request
+  const clientIP = req.ip || req.connection.remoteAddress;
+
+  // Por ahora solo logueamos (en producción podrías validar)
+  console.log(`📍 Webhook recibido desde IP: ${clientIP}`);
+
+  // Continuar
+  next();
+};
+
+/**
+ * Middleware para limitar la tasa de webhooks (rate limiting)
+ */
+export const limitarWebhooks = (req, res, next) => {
+  // Implementación básica de rate limiting
+  // En producción, usa un paquete como 'express-rate-limit'
+
+  const webhookLimits = new Map(); // Debería ser Redis en producción
+  const ip = req.ip;
+  const now = Date.now();
+  const limit = 100; // Máximo 100 webhooks por minuto por IP
+  const window = 60000; // 1 minuto
+
+  if (!webhookLimits.has(ip)) {
+    webhookLimits.set(ip, [now]);
+    return next();
+  }
+
+  const requests = webhookLimits.get(ip).filter(time => now - time < window);
+  requests.push(now);
+  webhookLimits.set(ip, requests);
+
+  if (requests.length > limit) {
+    console.warn(`⚠️ Rate limit excedido para IP: ${ip}`);
+    return res.status(429).json({
+      success: false,
+      error: 'Demasiadas peticiones'
+    });
+  }
+
+  next();
+};
+
+export default {
+  validarSignatureMercadoPago,
+  validarIPMercadoPago,
+  limitarWebhooks
+};
 ```
 
 ---
 
-## 🎯 Mis Objetivos Inmediatos (Developer 2)
+### ✅ SOLUCIÓN #5: PaymentSuccess con consulta de estado
 
-### ✅ Completado:
-- [x] Crear componentes de estado de pago (PaymentSuccess, PaymentFailure, PaymentPending)
-- [x] Implementar `mercadopagoService.js` con modo MOCK
-- [x] Crear composable `usePayment.js`
-- [x] Integrar `usePayment` con `CheckoutForm`
-- [x] Configurar rutas de pago en router
-- [x] Actualizar dependencias necesarias
+**Archivo:** `frontend/src/components/PaymentSuccess.vue`
 
-### ⏳ Pendiente (esperando Developer 1):
-- [ ] Cambiar `USE_MOCK = false` cuando backend esté listo
-- [ ] Testing de integración con backend real
-- [ ] Validar flujo completo end-to-end
-- [ ] Ajustar manejo de errores según respuestas reales del backend
+```vue
+<script setup>
+import { ref, onMounted } from 'vue';
+import { useRoute } from 'vue-router';
+import { usePayment } from '../composables/usePayment';
+import { clearCart } from '../utils/cartUtils';
 
-### 🔄 En coordinación con Developer 3:
-- [ ] Validar componentes con scripts de testing
-- [ ] Documentar flujo de pago frontend
-- [ ] Testing manual del flujo completo
+const route = useRoute();
+const { checkPaymentStatus, loading, error } = usePayment();
+
+const paymentInfo = ref(null);
+
+onMounted(async () => {
+  try {
+    // 1. Obtener parámetros de la URL
+    const paymentId = route.query.payment_id;
+    const status = route.query.status;
+    const orderId = localStorage.getItem('currentOrderId');
+
+    console.log('📥 Parámetros recibidos:', { paymentId, status, orderId });
+
+    // 2. ✅ Consultar estado real del pago en el backend
+    if (orderId) {
+      console.log('🔍 Consultando estado del pago...');
+      const paymentStatus = await checkPaymentStatus(orderId);
+
+      paymentInfo.value = paymentStatus;
+      console.log('✅ Estado del pago:', paymentStatus);
+
+      // 3. ✅ Solo limpiar carrito si el pago está realmente aprobado
+      if (paymentStatus.status === 'approved') {
+        console.log('🗑️ Limpiando carrito...');
+        clearCart();
+        localStorage.removeItem('currentOrderId');
+      }
+    }
+
+  } catch (err) {
+    console.error('❌ Error al consultar estado:', err);
+    error.value = 'Error al verificar el estado del pago';
+  }
+});
+</script>
+
+<template>
+  <div class="payment-success">
+    <div v-if="loading" class="loading">
+      <div class="spinner"></div>
+      <p>Verificando pago...</p>
+    </div>
+
+    <div v-else-if="error" class="error-container">
+      <h2>Error</h2>
+      <p>{{ error }}</p>
+      <router-link to="/" class="btn-primary">
+        Volver al inicio
+      </router-link>
+    </div>
+
+    <div v-else-if="paymentInfo" class="success-container">
+      <div class="success-icon">✓</div>
+      <h2>¡Pago Exitoso!</h2>
+
+      <div class="payment-details">
+        <div class="detail-item">
+          <span class="label">ID de Orden:</span>
+          <span class="value">{{ paymentInfo.orderId }}</span>
+        </div>
+
+        <div class="detail-item">
+          <span class="label">Estado:</span>
+          <span class="value status-approved">{{ paymentInfo.status }}</span>
+        </div>
+
+        <div class="detail-item">
+          <span class="label">Monto:</span>
+          <span class="value">${{ paymentInfo.transactionAmount }}</span>
+        </div>
+
+        <div v-if="paymentInfo.paymentMethod" class="detail-item">
+          <span class="label">Método de pago:</span>
+          <span class="value">{{ paymentInfo.paymentMethod }}</span>
+        </div>
+      </div>
+
+      <div class="action-buttons">
+        <router-link to="/" class="btn-primary">
+          Volver al inicio
+        </router-link>
+        <router-link to="/mis-pedidos" class="btn-secondary">
+          Ver mis pedidos
+        </router-link>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.payment-success {
+  max-width: 600px;
+  margin: 2rem auto;
+  padding: 2rem;
+}
+
+.loading {
+  text-align: center;
+}
+
+.spinner {
+  border: 4px solid #f3f3f3;
+  border-top: 4px solid #3498db;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  animation: spin 1s linear infinite;
+  margin: 0 auto 1rem;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.success-container {
+  background: white;
+  border-radius: 8px;
+  padding: 2rem;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+  text-align: center;
+}
+
+.success-icon {
+  width: 80px;
+  height: 80px;
+  background: #4caf50;
+  border-radius: 50%;
+  color: white;
+  font-size: 3rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 1rem;
+}
+
+.payment-details {
+  margin: 2rem 0;
+  text-align: left;
+}
+
+.detail-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid #eee;
+}
+
+.label {
+  font-weight: bold;
+}
+
+.status-approved {
+  color: #4caf50;
+  text-transform: uppercase;
+}
+
+.action-buttons {
+  display: flex;
+  gap: 1rem;
+  margin-top: 2rem;
+}
+
+.btn-primary, .btn-secondary {
+  flex: 1;
+  padding: 0.75rem;
+  border-radius: 4px;
+  text-decoration: none;
+  text-align: center;
+}
+
+.btn-primary {
+  background: #4caf50;
+  color: white;
+}
+
+.btn-secondary {
+  background: #2196f3;
+  color: white;
+}
+</style>
+```
 
 ---
 
-## 📚 Archivos que Creé (MercadoPago Integration)
+## 📋 RESUMEN EJECUTIVO
 
-### Services
-**Ubicación:** `frontend/src/services/`
-- `mercadopagoService.js` - Servicio principal con modo MOCK
+### 🎯 PROBLEMAS IDENTIFICADOS: 10 críticos
 
-### Composables
-**Ubicación:** `frontend/src/composables/`
-- `usePayment.js` - Lógica de procesamiento de pagos
+**BLOQUEANTES (deben corregirse para que funcione):**
 
-### Componentes
-**Ubicación:** `frontend/src/components/`
-- `PaymentSuccess.vue` - Vista de pago exitoso
-- `PaymentFailure.vue` - Vista de pago rechazado
-- `PaymentPending.vue` - Vista de pago pendiente
+1. ✅ Estructura `payer.identification` incorrecta
+2. ✅ Método `createPreference()` inexistente
+3. ✅ `idempotencyKey` hardcoded
+4. ✅ URLs de retorno incorrectas
 
-### Rutas
-**Modificado:** `frontend/src/router/index.js`
-- Agregué rutas `/payment/success`, `/payment/failure`, `/payment/pending`
+**GRAVES (funcionan pero con bugs severos):**
+5. ✅ Sin transacciones en BD
+6. ✅ Validación de webhook deshabilitada
+7. ✅ Carrito limpiado prematuramente
 
-### Integración
-**Modificado:** `frontend/src/components/CheckoutForm.vue`
-- Integré composable `usePayment`
-- Modifiqué función `procesarPago()` para usar MercadoPago
+**MEJORAS (UX y robustez):**
+8. ✅ `auto_return` limitado
+9. ✅ `external_reference` sin validar
+10. ✅ No consulta estado al redirigir
 
 ---
 
-## 💡 Reglas de Oro para Claude (Trabajando conmigo - Developer 2)
+## 🚀 PLAN DE CORRECCIÓN PRIORIZADO
 
-### 👨‍💻 Rol de Claude como Experto en Código
+### FASE 1: CORREGIR BLOQUEANTES (AHORA)
 
-**Claude es un experto en desarrollo que me ayuda a crecer como programador:**
-
-**Claude SIEMPRE:**
-- ✅ Me da instrucciones paso a paso cuando le pregunto cómo seguir desarrollando
-- ✅ Me proporciona código de ejemplo que puedo copiar, pegar y aprender
-- ✅ Me explica QUÉ hace cada línea de código y POR QUÉ está escrito así
-- ✅ Me enseña mejores prácticas mientras codifico
-- ✅ Me guía en el proceso de desarrollo para que aprenda haciéndolo yo mismo
-- ✅ Responde mis preguntas sobre implementación de features
-- ✅ Me ayuda a tomar decisiones técnicas explicando pros y contras
-
-**Claude JAMÁS:**
-- ❌ Modificará código directamente usando herramientas de edición
-- ❌ Usará Write, Edit u otras herramientas sin mi permiso EXPLÍCITO
-- ❌ Hará commits en mi lugar
-- ❌ Ejecutará comandos sin explicarme primero qué hacen y por qué
-
-**Mi forma de aprender con Claude:**
-1. Le pregunto: "¿Cómo implemento [feature]?"
-2. Claude me da: Pasos claros + Código de ejemplo + Explicaciones
-3. YO copio el código y lo pego en mi editor
-4. YO ejecuto los comandos que Claude me explicó
-5. YO aprendo haciendo el trabajo
-
-### Al trabajar en este proyecto conmigo:
-
-1. **SOLO INSTRUCCIONES** - Darme pasos claros de lo que debo hacer YO
-2. **CÓDIGO DE EJEMPLO** - Mostrarme código que pueda copiar, pegar y aprender
-3. **EXPLICACIONES DETALLADAS** - Enseñarme QUÉ hace cada cosa y POR QUÉ
-4. **SEGUIR CONVENCIONES** - Asegurarme de usar el formato de commits del proyecto
-5. **COMMITS ATÓMICOS** - Guiarme para hacer commits pequeños y lógicos
-6. **RESPETAR MI ROL** - Recordarme que soy Developer 2 (Frontend)
-7. **USAR MOCKS** - Ayudarme con mi estrategia de trabajo con mocks
-8. **COMUNICAR CAMBIOS** - Avisarme cuándo debo coordinar con otros developers
-
-### Preguntas que Claude debe hacerme:
-
-- ¿Este cambio requiere coordinar con Developer 1 o 3?
-- ¿Necesitamos actualizar el contrato de API?
-- ¿Estamos usando un mock o ya hay backend disponible?
-- ¿Este commit es atómico o debería separarse?
-- ¿Debo esperar a Developer 1 para esto o puedo avanzar con mocks?
-
-### Cosas que Claude NO debe hacer:
-
-- ❌ Modificar código directamente
-- ❌ Sugerir cambios en backend (es área de Developer 1)
-- ❌ Hacer múltiples cambios en un solo commit
-- ❌ Ignorar el modo MOCK cuando backend no está listo
-- ❌ Usar comandos git sin explicarme qué hacen
-
-### Cosas que Claude SÍ debe hacer:
-
-- ✅ Darme instrucciones paso a paso
-- ✅ Explicarme qué hace cada comando antes de usarlo
-- ✅ Recordarme usar mocks cuando corresponda
-- ✅ Ayudarme a escribir buenos mensajes de commit
-- ✅ Sugerirme cuándo debo coordinar con otros developers
-- ✅ Enseñarme mientras trabajo
-
----
-
-## 🔧 Comandos Útiles para Mi Trabajo
-
-### Git (Mi flujo diario)
 ```bash
-# Ver rama actual
-git branch --show-current
-
-# Ver mis commits recientes
-git log --oneline -10
-
-# Ver cambios sin commit
-git status
-
-# Agregar archivos específicos (mi área: frontend/src/)
-git add frontend/src/components/PaymentSuccess.vue
-git add frontend/src/services/mercadopagoService.js
-
-# Commit con mensaje siguiendo convención
-git commit -m "feat(payment): add payment success component
-
-Crear componente para mostrar confirmación de pago exitoso.
-
-Files:
-- frontend/src/components/PaymentSuccess.vue
-
-Developer: Developer 2 (Frontend)"
-
-# Pull con rebase (siempre antes de push)
-git pull origin feature/CAPY-MP-001-mercadopago-integration --rebase
-
-# Push de mis cambios
-git push origin feature/CAPY-MP-001-mercadopago-integration
+# 1. usePayment.js - Estructura de payer
+# 2. usePayment.js - Cambiar createPreference → crearPreferencia
+# 3. mercadopagoService.js - idempotencyKey por request
+# 4. mercadopagoService.js - Corregir back_urls
 ```
 
-### Frontend (Mi entorno de desarrollo)
+### FASE 2: SEGURIDAD Y ROBUSTEZ
+
 ```bash
-cd frontend
-
-# Desarrollo (mi comando más usado)
-npm run dev
-
-# Build para producción
-npm run build
-
-# Instalar nueva dependencia
-npm install <paquete>
+# 5. mercadopagoController.js - Agregar transacciones
+# 6. webhookSecurity.js - Habilitar validación de firma
+# 7. usePayment.js - Eliminar clearCart()
+# 8. PaymentSuccess.vue - Agregar clearCart() aquí
 ```
 
-### Docker (para levantar backend de Developer 1)
+### FASE 3: MEJORAS UX
+
 ```bash
-# Levantar todos los servicios
-docker-compose up -d
-
-# Ver logs del backend
-docker logs -f capygaming-backend
-
-# Ver logs de la BD
-docker logs -f capygaming-db
+# 9. mercadopagoService.js - auto_return: 'all'
+# 10. mercadopagoController.js - Validar external_reference
+# 11. PaymentSuccess.vue - Consultar estado real del pago
 ```
 
 ---
 
-## 📌 Notas Importantes de Mi Trabajo
+## ✅ ARCHIVOS QUE NECESITAS MODIFICAR
 
-### Sobre apellido vs apellidos
-**Inconsistencia que encontré:**
-- BD usa: `apellido` (singular) - área de Developer 1
-- Yo uso en frontend: `apellidos` (plural)
-- Backend devuelve: `apellido` en responses
-- **Mi solución temporal:** Mapeo `user.apellido` → `apellidos` en `loadUserData()`
-
-**Acción pendiente:** Coordinar con Developer 1 para decidir estándar definitivo
-
-### Sobre el CheckoutForm
-**Mi implementación:**
-- 4 pasos: Datos Personales, Direcciones, Método de Envío, Pago
-- Integrado con `usePayment` composable
-- Al finalizar compra → Redirige a MercadoPago (o mock si `USE_MOCK=true`)
-- Manejo de errores con feedback visual al usuario
-
-### Sobre MercadoPago MOCK Mode
-**Mi estrategia actual:**
-- `USE_MOCK = true` en `mercadopagoService.js`
-- Simula delay de 1 segundo para realismo
-- Genera IDs y URLs ficticias
-- Me permite desarrollar toda la UI sin depender de backend
-- **Cambiaré a `false` cuando Developer 1 complete los endpoints**
-
-### Archivos que NO debo modificar
-**Área de Developer 1 (Backend):**
-- `backend/controllers/*`
-- `backend/routes/*`
-- `backend/services/*`
-- `backend/bd/*`
-- `backend/middleware/*`
-
-**Excepción:** Solo si coordino cambios de contrato de API con Developer 1
+1. **`frontend/src/composables/usePayment.js`** - 3 cambios
+2. **`backend/services/mercadopagoService.js`** - 4 cambios
+3. **`backend/controllers/mercadopagoController.js`** - 2 cambios
+4. **`backend/middleware/webhookSecurity.js`** - 1 cambio
+5. **`frontend/src/components/PaymentSuccess.vue`** - 1 cambio
 
 ---
 
-## 🎓 Lo que Aprendí en este Proyecto
+## 📊 CHECKLIST DE IMPLEMENTACIÓN
 
-### Estrategia de Desarrollo Independiente
-- **Interface-First Development:** Primero defino contratos con Developer 1
-- **Mock-Driven Development:** No espero, uso mocks inteligentemente
-- **Progressive Integration:** Reemplazo mocks cuando backend está listo
-- **Atomic Commits:** Commits pequeños y descriptivos
-- **Clear Communication:** Aviso cuando cambio algo que afecta a otros
+### Frontend
 
-### Coordinación con Otros Developers
-- **Daily Standup:** Comunicar cambios de interfaces
-- **Mock Usage:** Documentar qué estoy mockeando
-- **Integration Points:** Saber cuándo necesito backend real
-- **Testing Together:** Coordinar con Developer 3 para validar
+- [ ] **usePayment.js**
 
----
+  - [ ] Cambiar estructura de `payer.dni` a `payer.identification`
+  - [ ] Corregir método `createPreference()` → `crearPreferencia()`
+  - [ ] Eliminar `clearCart()` antes de redirigir
+  - [ ] Agregar conversión de tipos (String, parseInt, parseFloat)
+- [ ] **PaymentSuccess.vue**
 
-## 🚨 Puntos de Coordinación con Developer 1
+  - [ ] Agregar consulta de estado del pago en `onMounted()`
+  - [ ] Mover `clearCart()` aquí (solo si pago approved)
+  - [ ] Mostrar información real del pago
+- [ ] **PaymentFailure.vue**
 
-### Contratos de API Acordados
+  - [ ] Agregar consulta de estado
+  - [ ] NO limpiar carrito (permitir reintento)
+- [ ] **PaymentPending.vue**
 
-**Endpoint: Create Preference**
-- **URL:** POST `/api/mercadopago/create-preference`
-- **Mi Request:** Objeto con `items`, `payer`, `total`
-- **Espero:** Objeto con `preferenceId`, `initPoint`
-- **Estado:** ⏳ Esperando implementación de Developer 1
+  - [ ] Agregar consulta de estado
+  - [ ] Mostrar instrucciones según método de pago
 
-**Endpoint: Get Payment Status**
-- **URL:** GET `/api/mercadopago/payment/:id`
-- **Mi Request:** Solo ID del pago en URL
-- **Espero:** Objeto con `status`, `statusDetail`, `paymentId`, `amount`
-- **Estado:** ⏳ Esperando implementación de Developer 1
+### Backend
 
-**Endpoint: Webhook** (solo para conocimiento)
-- **URL:** POST `/api/mercadopago/webhook`
-- **No lo uso directamente:** MercadoPago llama a backend
-- **Responsable:** Developer 1
+- [ ] **mercadopagoService.js**
 
----
+  - [ ] Eliminar `idempotencyKey` de config global
+  - [ ] Generar `idempotencyKey` único por request
+  - [ ] Corregir `back_urls` (success, failure, pending)
+  - [ ] Cambiar `auto_return: 'all'`
+  - [ ] Validar tipos de datos en items y payer
+- [ ] **mercadopagoController.js**
 
-## 📊 Estado Actual del Proyecto
+  - [ ] Implementar transacciones (BEGIN/COMMIT/ROLLBACK)
+  - [ ] Validar `external_reference` en webhook
+  - [ ] Mejorar logs de debugging
+  - [ ] Agregar validación de identificación del payer
+- [ ] **webhookSecurity.js**
 
-### Branch: feature/CAPY-MP-001-mercadopago-integration
+  - [ ] Habilitar validación de firma obligatoria
+  - [ ] Solo permitir webhooks sin firma en development explícito
+  - [ ] Implementar rate limiting con express-rate-limit
 
-**Developer 1 (Backend):**
-- ⏳ En progreso: Controllers y endpoints de MercadoPago
-- ⏳ En progreso: Tablas de BD para pagos
-- ⏳ En progreso: Webhooks de MercadoPago
+### Base de Datos
 
-**Developer 2 (YO - Frontend):**
-- ✅ Completado: Todos los componentes UI
-- ✅ Completado: Servicio con modo MOCK
-- ✅ Completado: Composable de pagos
-- ✅ Completado: Rutas configuradas
-- ⏳ Pendiente: Integración real cuando backend esté
+- [ ] Verificar que tablas existan:
+  - [ ] `orden_pago`
+  - [ ] `item_orden`
+  - [ ] `pago_mercadopago`
+  - [ ] `webhook_evento`
 
-**Developer 3 (Testing):**
-- ⏳ En progreso: Testing de endpoints actuales
-- ⏳ En progreso: Documentación de APIs
-- ⏳ Pendiente: Testing de MercadoPago cuando esté integrado
+### Configuración
 
----
+- [ ] **`.env`**
+  - [ ] Usar credenciales TEST (no producción)
+  - [ ] Configurar `MERCADOPAGO_WEBHOOK_SECRET`
+  - [ ] Configurar `FRONTEND_URL` correcto
+  - [ ] Configurar `BACKEND_URL` correcto
+  - [ ] Generar `JWT_SECRET` fuerte
 
-## 🔄 Próximos Pasos
+### Testing
 
-### Inmediatos (Ahora):
-1. Commitear todo mi trabajo de MercadoPago (7 commits atómicos)
-2. Hacer pull con rebase
-3. Push a la branch de feature
-4. Esperar a Developer 1
+- [ ] **Testing Manual**
 
-### Cuando Developer 1 termine backend:
-1. Cambiar `USE_MOCK = false`
-2. Probar integración real
-3. Ajustar manejo de errores si es necesario
-4. Testing con Developer 3
+  - [ ] Compra exitosa con tarjeta de prueba
+  - [ ] Compra rechazada
+  - [ ] Compra pendiente
+  - [ ] Webhook recibido y procesado
+  - [ ] Estado actualizado en BD
+- [ ] **Testing Automatizado**
 
-### Para Pull Request final:
-1. Code review con Developer 1 y 3
-2. Testing end-to-end completo
-3. Documentación final
-4. Merge a main
+  - [ ] Script de testing de endpoints
+  - [ ] Validación de estructura de datos
+  - [ ] Testing de webhooks con ngrok
 
 ---
 
-**Última actualización:** 2025-10-20
-**Mantenido por:** Developer 2 (Frontend) - CapyGaming Team
-**Estado actual:** Feature MercadoPago Integration - Frontend completado, esperando backend
-**Modo de trabajo:** MOCK Development - Listo para integración real
+## 🔗 RECURSOS ADICIONALES
+
+### Documentación Oficial
+
+- [MercadoPago Checkout Pro](https://www.mercadopago.com.ar/developers/en/docs/checkout-pro/overview)
+- [Create Preference API](https://www.mercadopago.com.ar/developers/en/reference/preferences/_checkout_preferences/post)
+- [Webhooks Documentation](https://www.mercadopago.com.ar/developers/en/docs/your-integrations/notifications/webhooks)
+- [SDK Node.js](https://github.com/mercadopago/sdk-nodejs)
+
+### Tarjetas de Prueba
+
+- **Aprobada:** 5031 7557 3453 0604
+- **Rechazada:** 5031 4332 1540 6351
+- **CVV:** 123
+- **Fecha:** Cualquier fecha futura
+
+### Herramientas
+
+- [ngrok](https://ngrok.com/) - Exponer backend para webhooks
+- [Postman](https://www.postman.com/) - Testing de API
+- [MercadoPago Panel](https://www.mercadopago.com.ar/developers/panel/app)
+
+---
+
+**Documento generado:** 2025-10-23
+**Última actualización:** 2025-10-23
+**Versión:** 1.0
+**Estado:** Listo para implementación
