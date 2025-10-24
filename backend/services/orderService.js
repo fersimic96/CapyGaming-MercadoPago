@@ -53,7 +53,7 @@ export const createOrder = async (orderData) => {
       const itemResult = await client.query(
         `INSERT INTO item_orden (id_orden, producto_id, nombre, cantidad, precio_unitario, precio_total, imagen_url)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING id_item_orden`,
+         RETURNING id_item`,
         [
           orden.id_orden,
           item.id || null,
@@ -65,7 +65,7 @@ export const createOrder = async (orderData) => {
         ]
       );
 
-      itemsInsertados.push(itemResult.rows[0].id_item_orden);
+      itemsInsertados.push(itemResult.rows[0].id_item);
     }
 
     console.log(`${itemsInsertados.length} items insertados`);
@@ -235,13 +235,13 @@ export const logWebhookEvent = async (webhookData) => {
     const result = await pool.query(
       `INSERT INTO webhook_evento (tipo_evento, payment_id, data_json, procesado)
        VALUES ($1, $2, $3, $4)
-       RETURNING id_webhook`,
+       RETURNING id_evento`,
       [type, paymentId, JSON.stringify(data), false]
     );
 
     return {
       success: true,
-      idWebhook: result.rows[0].id_webhook
+      idEvento: result.rows[0].id_evento
     };
 
   } catch (error) {
