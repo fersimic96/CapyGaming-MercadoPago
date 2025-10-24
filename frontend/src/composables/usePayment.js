@@ -1,6 +1,6 @@
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
-import mercadopagoService from '../services/mercadopagoService';
+import mercadopagoService from '../services/mercadopagoClient';
 import { getCart, getCartTotal, clearCart } from '../utils/cartUtils';
 
 export function usePayment() {
@@ -26,19 +26,25 @@ export function usePayment() {
       // Preparar datos para MercadoPago
       const orderData = {
         items: cartItems.map(item => ({
-          id: item.id,
+          id: String(item.id),
           title: item.nombre,
-          quantity: item.quantity,
+          quantity: parseInt(item.quantity), // Asegurarse de que es un entero
           unit_price: parseFloat(item.precio),
-          picture_url: item.imagen || '',
+          picture_url: item.imagen || undefined,
           description: item.descripcion || item.nombre  //  Ya está correcto
         })),
         payer: {
           name: formData.nombre,
           surname: formData.apellidos,
           email: formData.email,
-          dni: formData.dni || null
-        }
+          identification: formData.dni ? {
+             type: 'DNI',
+             number: String(formData.dni) 
+            } : undefined,
+          
+        },
+          
+        
       };
 
       console.log('Enviando orden a MercadoPago:', orderData);
@@ -55,7 +61,7 @@ export function usePayment() {
 
         console.log('Preferencia creada:', response);
         // Limpiar carrito
-        clearCart();
+        //clearCart(); Si el usuario cancela el pago o hay un error de redireccion, pierde su carrto.
 
         // Redirigir a MercadoPago
         window.location.href = response.initPoint;
